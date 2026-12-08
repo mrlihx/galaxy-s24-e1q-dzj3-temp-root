@@ -31,9 +31,11 @@ class RootService(private val context: Context) : IRootService.Stub() {
         private const val TRACE_BUF = "/sys/kernel/tracing/buffer_size_kb"
         private const val WAIT_SEC = 300L
 
-        // e1q/e2q/e3q DZJ3 builds share one kernel image; identify by build id.
+        // e1q/e2q/e3q DZJ3 and e1q DZK2 share one kernel base; identify by
+        // build id and take the firmware tag (DZJ3 / DZK2) from the release.
         private const val KERNEL_BUILD = "6.1.145-android14-11-3254743"
         private val SUPPORTED_DEVICES = setOf("e3q", "e1q", "e2q")
+        private val KNOWN_TARGETS = setOf("DZJ3", "DZK2")
 
         private const val ASSET_UHEXEC = "uhexec"
         private const val ASSET_ACTION = "umh_action.sh"
@@ -186,9 +188,12 @@ class RootService(private val context: Context) : IRootService.Stub() {
         log(callback, "warn: 自动软重启失败；请在 KernelSU 管理器里手动软重启")
     }
 
-    private fun detectTarget(): String? =
-        if (System.getProperty("os.version").orEmpty().contains(KERNEL_BUILD)) "DZJ3"
-        else null
+    private fun detectTarget(): String? {
+        val release = System.getProperty("os.version").orEmpty().trim()
+        if (!release.contains(KERNEL_BUILD)) return null
+        val tag = release.takeLast(4)
+        return if (tag in KNOWN_TARGETS) tag else null
+    }
 
     private fun runChain(callback: IRootCallback): Int {
         val uid = Process.myUid()

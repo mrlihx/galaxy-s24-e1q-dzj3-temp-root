@@ -21,6 +21,14 @@
 
 > 关键点：S9280ZCS6DZJ3 与 S9210ZCS6DZJ3 **共用同一份内核镜像**
 > （内核串 `6.1.145-android14-11-3254743` 完全一致，changelist 3254743，编译时间同为 2026-11-06）。
+
+## DZK2（2026-12 新固件）
+
+`S9210ZCS6DZK2`（内核 `6.1.145-android14-11-3254743-abS9210ZCS6DZK2`，安全补丁 2026-10-05）
+已重新定标，`native/offsets.h` 中四个代码地址已更新，其余常量与结构体布局不变。
+详见 [docs/DZK2_CALIBRATION.md](docs/DZK2_CALIBRATION.md)。
+
+注意：`ksud` 内嵌的 `kernelsu.ko` 仍是 DZJ3 vermagic，在 DZK2 上需重编后才能 late-load。
 > 因此 `native/offsets.h` 中的 59 个内核偏移常量**一个都不需要改**。
 
 ## 实测结果

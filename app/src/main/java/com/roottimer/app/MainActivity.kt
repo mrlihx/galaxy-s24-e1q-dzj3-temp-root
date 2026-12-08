@@ -42,21 +42,27 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * S9280ZCS6DZJ3 (e3q) and S9210ZCS6DZJ3 (e1q) ship the *same* kernel image:
- * 6.1.145-android14-11-3254743.  Gate on the kernel build number instead of
- * MODEL / DEVICE so e1q/e2q are accepted as well.
+ * S9280ZCS6DZJ3 (e3q), S9210ZCS6DZJ3 and S9210ZCS6DZK2 (e1q) ship the *same*
+ * kernel base: 6.1.145-android14-11-3254743.  Gate on the kernel build number
+ * instead of MODEL / DEVICE so e1q/e2q are accepted, and derive the firmware
+ * suffix (DZJ3 / DZK2) from the kernel release tag.
  */
-private const val DZJ3_KERNEL_BUILD = "6.1.145-android14-11-3254743"
-private val DZJ3_SUPPORTED_DEVICES = setOf("e3q", "e1q", "e2q")
+private const val KERNEL_BUILD = "6.1.145-android14-11-3254743"
+private val SUPPORTED_DEVICES = setOf("e3q", "e1q", "e2q")
+private val KNOWN_TARGETS = setOf("DZJ3", "DZK2")
+
+private fun detectFirmwareTarget(): String? {
+    val release = System.getProperty("os.version").orEmpty().trim()
+    if (!release.contains(KERNEL_BUILD)) return null
+    val tag = release.takeLast(4)
+    return if (tag in KNOWN_TARGETS) tag else null
+}
 
 class MainActivity : ComponentActivity() {
 
-    private val deviceTarget: String? =
-        if (System.getProperty("os.version").orEmpty()
-                .contains(DZJ3_KERNEL_BUILD)
-        ) "DZJ3" else null
+    private val deviceTarget: String? = detectFirmwareTarget()
     private val deviceSupported: Boolean =
-        DZJ3_SUPPORTED_DEVICES.contains(Build.DEVICE) && deviceTarget == "DZJ3"
+        SUPPORTED_DEVICES.contains(Build.DEVICE) && deviceTarget != null
 
     private val main = Handler(Looper.getMainLooper())
     private val running = AtomicBoolean(false)
@@ -167,7 +173,7 @@ class MainActivity : ComponentActivity() {
 
         if (!deviceSupported) {
             rootLabel = "不支持的机型/固件"
-            rootDetail = "仅支持 SM-S9280（e3q）DZJ3"
+            rootDetail = "仅支持 e1q/e2q/e3q 的 DZJ3 / DZK2 固件"
             rootDot = Danger
             runEnabled = false
             setStatus(
@@ -399,7 +405,7 @@ class MainActivity : ComponentActivity() {
 
     private fun startRun() {
         if (!deviceSupported) {
-            appendLog("不支持的机型/固件，已阻止执行；仅支持 SM-S9280（e3q）DZJ1 / DZJ3")
+            appendLog("不支持的机型/固件，已阻止执行；仅支持 e1q/e2q/e3q 的 DZJ3 / DZK2")
             setStatus("不支持的机型/固件", Danger)
             return
         }
@@ -490,7 +496,7 @@ class MainActivity : ComponentActivity() {
     private fun exportLogs() {
         Thread({
             val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val name = "GalaxyS24U-DZJ3-log-${deviceTarget ?: "unknown"}-$ts.txt"
+            val name = "GalaxyS24-DZJ3-DZK2-log-${deviceTarget ?: "unknown"}-$ts.txt"
             val sb = StringBuilder()
             sb.appendLine("Galaxy S24U DZJ3 诊断日志")
             sb.appendLine("time=$ts")
@@ -514,7 +520,7 @@ class MainActivity : ComponentActivity() {
                     put(MediaStore.Downloads.MIME_TYPE, "text/plain")
                     put(
                         MediaStore.Downloads.RELATIVE_PATH,
-                        Environment.DIRECTORY_DOWNLOADS + "/GalaxyS24U-DZJ3"
+                        Environment.DIRECTORY_DOWNLOADS + "/GalaxyS24-DZJ3"
                     )
                 }
                 val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -524,7 +530,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val where = if (saved) {
-                "下载/GalaxyS24U-DZJ3/$name"
+                "下载/GalaxyS24-DZJ3/$name"
             } else {
                 runCatching {
                     val f = java.io.File(getExternalFilesDir(null), name)

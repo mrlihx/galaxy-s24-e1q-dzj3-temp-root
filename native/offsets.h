@@ -3,8 +3,13 @@
  * payload.  Everything in this file is specific to ONE kernel build; the
  * payload logic in timer.c is generic.
  *
- * Device: Samsung SM-S9280 (e3q), Snapdragon 8 Gen 3
- * Kernel: 6.1.145-android14-11-3254743-abS9280ZCS6DZJ3
+ * Device: Samsung SM-S9210 (e1q), Snapdragon 8 Gen 3
+ * Kernel: 6.1.145-android14-11-3254743-abS9210ZCS6DZK2  (DZK2)
+ *
+ * Re-verified against DZK2 boot.img (kernel sha256 75621230...) with
+ * vmlinux-to-elf + BTF: all struct offsets/sizes and all .data symbols are
+ * byte-identical to DZJ3; only the four .text code addresses moved
+ * (+0xBC for timer/cred/umh, +0x78 for the task site).
  *
  * Derived from the device's vmlinux (symtab + disasm).  To port to another
  * kernel, re-derive each group:
@@ -24,8 +29,8 @@
 
 /* do_timer_create+0x9a, return address of the
  * kmem_cache_alloc(posix_timers_cache, GFP_KERNEL|__GFP_ZERO) call. */
-#define STATIC_TIMER_SITE 0xffffffc008193464ULL
-#define TIMER_SITE_LOW21 0x193464ULL
+#define STATIC_TIMER_SITE 0xffffffc008193520ULL
+#define TIMER_SITE_LOW21 0x193520ULL
 /* posix_timers_cache object: sizeof(struct k_itimer) on this build.
  * The cache has no SLAB_HWCACHE_ALIGN, so bytes_req == bytes_alloc. */
 #define TIMER_ALLOC 0x108ULL
@@ -68,7 +73,7 @@
  *   work->data 0x00 (pwq|color<<4|5), work->entry 0x08, work->func 0x18
  */
 #define SYSTEM_UNBOUND_WQ_STATIC 0xffffffc00a23ae60ULL
-#define UMH_EXEC_WORK_STATIC 0xffffffc0080d39ccULL
+#define UMH_EXEC_WORK_STATIC 0xffffffc0080d3a88ULL
 #define WQ_DFL_PWQ_OFF 0xb0
 #define PWQ_POOL_OFF 0x00
 #define PWQ_WQ_OFF 0x08
@@ -162,14 +167,14 @@ struct umh_subprocess_info
 
 /* task_struct::cred and dup_task_struct()'s task_struct_cachep call site. */
 #define OFF_TASK_CRED 0x838ULL
-#define TASK_ALLOC_LOW21 0xac204ULL
+#define TASK_ALLOC_LOW21 0xac27cULL
 #define TASK_ALLOC_BYTES 0x12c0ULL
 /* Unslid call sites (from vmlinux.elf): prepare_creds' kmem_cache_alloc
  * return address and dup_task_struct's kmem_cache_alloc_node return
  * address.  The runtime slide is 64KB-granular, so sites are matched as
  * site_static + slide. */
-#define CRED_SITE_STATIC 0xffffffc0080e509cULL
-#define TASK_SITE_STATIC 0xffffffc0080ac204ULL
+#define CRED_SITE_STATIC 0xffffffc0080e5158ULL
+#define TASK_SITE_STATIC 0xffffffc0080ac27cULL
 
 /*
  * posix-cpu-timer queue leftmosts inside task_struct (task+0x798/0x7B0/
