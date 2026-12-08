@@ -1,12 +1,122 @@
-# Galaxy S24 (e1q / SM-S9210) DZJ3 临时 Root
+# Galaxy S24（SM-S9210 / e1q）临时 Root
 
-这是 [Reallyliked21/galaxy-s24u-dzj3-temp-root](https://github.com/Reallyliked21/galaxy-s24u-dzj3-temp-root)
-`v3.1-source` 源码包的一个分支版本，目的只有一个：**让它在 Galaxy S24 标准版（SM-S9210 / e1q）上真正跑起来**。
+> 用 CVE-2026-98260（`posix-cpu-timers` 的 UAF）拿到一次性的 uid 0，
+> 再借这个身份把 KernelSU 的 LKM 挂进内核。重启即失效，不留任何持久化。
 
-原仓库只认 `SM-S9280（e3q）` + `DZJ3`，且源码包本身存在两个致命问题（详见 [改动说明](#改动说明)）。
-本仓库把这两个问题都修了，并在真机上完成了从构建到 root 的完整验证。
+*A one-shot, non-persistent root for Galaxy S24 (SM-S9210 / e1q), built on
+CVE-2026-98260 — a use-after-free in the POSIX CPU timer teardown path of
+`execve`. Verified on One UI 8.5 / kernel 6.1.145. Reboot restores the device.*
 
 ---
+
+## 这是什么
+
+三星国行 S24（`e1q`）在 Android 16 / One UI 8.5 上没有任何公开的 bootloader 解锁途径，
+所以拿不到 Magisk 那种刷 boot 分区的 root。这个仓库走的是另一条路：先用一个内核漏洞
+把当前进程提成 uid 0，再用这个身份调用 `ksud late-load`，把 KernelSU 以可加载模块的
+形式塞进运行中的内核。
+
+结果是一个**活的 KernelSU**（`u:r:ksu:s0`、模块可加载、LSPosed 可用），
+代价是它只活到下一次重启——所有状态都在内存里，`/data` 上不落任何东西。
+
+它不是 Magisk 的替代品，也不解决 bootloader 锁。它只是让"我今天想装个 LSPosed 模块"
+这种需求不必等官方解锁。
+
+## 漏洞：CVE-2026-98260
+
+一句话：**`execve` 在销毁 POSIX CPU timer 之前就把地址空间换掉了，于是 timer 红黑树里
+会留下指向已释放对象的节点，这个节点后来被重定向成任意地址写。**
+
+### 根因
+
+`begin_new_exec()` 负责把当前进程改造成新程序。它在同一个函数里做完两件互相冲突的事：
+先把旧 mm 换掉（`exec_mmap`），再回过头清理属于旧线程的 POSIX CPU timer
+（`posix_cpu_timers_exit` → `exit_itimers` → `flush_itimer_signals`）。
+
+而在多线程进程 exec 时，`de_thread()` 会先把同组其它线程杀掉、接管它们的 PID。
+这些线程名下的 `k_itimer` 此刻仍然挂在线程的 `timerqueue`（红黑树）里，
+等清理走到 `exit_itimers`，`k_itimer` 被还回 `posix_timers_cache`，
+**树节点却还在树上**——它指向的那块内存已经自由了。
+
+这就是那个 UAF：不在于读到脏数据，而在于红黑树的 `rb_node` 留在了别人手里。
+
+在这台机器的 6.1.145 上，`begin_new_exec` 的调用序列是：
+
+```
+exchange_tids → transfer_pid ×3 → release_task
+  → unshare_files → set_mm_exe_file → exec_mmap
+  → posix_cpu_timers_exit → exit_itimers → flush_itimer_signals
+```
+
+POSIX timer 清理排在 `exec_mmap` **之后**，即在被修复之前的顺序。
+
+### 为什么能变成写原语
+
+留下的 `timerqueue_node` 里带 `parent` / `rb_left` / `rb_right` 三个指针。
+后续这个进程退出（或被回收）时，内核会走 `cleanup_timerqueue()` → `timerqueue_del()`
+→ `rb_erase()`，对那个节点做标准的红黑树删除。而 `rb_erase` 会往 `parent` 指向的
+位置写指针：
+
+- `parent = 0`（清零版）→ 往目标地址写 **0**
+- `parent = node`（伪造版）→ 往目标地址写 **节点自身的地址**
+
+所以整条链的关键不是"泄漏"，而是**让那块已释放内存被我们控制**，把节点的 `parent`
+摆成想要的值，剩下的事 `rb_erase` 自己完成。
+
+具体的回收手法：
+
+1. 一口气建 4096 个 POSIX CPU timer（`NTIMERS`），把 `posix_timers_cache` 的
+   partial 链表灌满；
+2. 多线程 exec 触发上面的顺序，带悬空节点的 slab 被释放；
+3. 主动 churn 一遍（批量 alloc + free）清空 partial 链表，逼这块 slab 回 buddy；
+4. `posix_timers_cache` 是 **order-1**，回 buddy 后裂成两个 order-0 页，
+   用 pipe page / socket buffer 把这半页抢回来——现在节点内容归我们写。
+
+`offsets.h` 里那一堆 `pipe_inode_info::bufs`、`pipe_buffer.page/len/ops`、
+`k_itimer` 大小、`task_struct` 里 timerqueue 的偏移，全是为这一步服务的。
+
+### 拿到 uid 0 之后
+
+写原语指向 `task->cred`，两种收尾：
+
+- **零写版**：一次写 0 清掉子进程真实 cred 的 uid/gid，`setuid(0)` + `exec sh`，
+  得到 `u:r:shell:s0` 的 uid 0。够用，但只有 bounding set 里的 capability。
+- **伪造 cred 版**：把 `task->cred` 指到回收页里一份手工拼的全 capability cred，
+  再补两笔修 uid/gid（6.1 的 cred 是 4 字节 `usage`、uid 在 `+4`，跟 6.12 不一样）。
+  `fork()` 时 `prepare_creds()` 会把 cred/real_cred 规范化并分配真实 SELinux blob，
+  子进程就以这个身份去 exec `ksud late-load`。
+
+APK 走的是第二条。
+
+### 修复状态
+
+上游修复 `acb03d3881818581052924a9bbbe92b8741ed448` 把清理提前到 `de_thread()` 之后，
+6.1.191 起才进主线。三星 6.1.145 **没有回灌**：
+
+| 固件 | 内核 | 安全补丁 | `begin_new_exec` 顺序 | 可触发 |
+|---|---|---|---|---|
+| `S9210ZCS6DZJ3` | 6.1.145-android14-11-3254743 | 2026-08-05 | 清理在 `exec_mmap` 之后 | 是 |
+| `S9210ZCS6DZK2` | 同上（changelist 3254743） | 2026-10-05 | 同上，逐条反汇编确认 | 是 |
+
+DZK2 的结论是拿 `vmlinux` 反汇编 `begin_new_exec`（`0xffffffc0083ad6f4`）核对的，
+不是照搬 DZJ3——两个版本的安全补丁差了两个月，这一点必须自己验。
+
+## 为什么还要 KernelSU
+
+`u:r:shell:s0` 的 uid 0 是个"残废 root"：SELinux 域还是 shell，能碰的东西比 Magisk
+的 `u:r:magisk:s0` 少一个数量级，系统属性、`/data/adb`、模块挂载全都不行。
+
+所以真正的目标不是那个 uid 0，而是**用它当跳板去 `init_module`**。`ksud late-load`
+就是干这个的：把内嵌的 `kernelsu.ko`（KMI `android14-6.1`）加载进内核，
+之后 KernelSU 自己接管权限模型，域切到 `u:r:ksu:s0`。
+
+三星这边还多一层：KDP（Kernel Data Protection）会保护 cred 的引用计数和 syscall 表，
+官方 GKI 的 `kernelsu.ko` 直接加载会在 `put_cred()` 里同步 abort。仓库里的 `ksud`
+是 RMG 那份打过 `samsung-kdp-rkp-defex` 的版本，运行时用 kallsyms 解析
+`kdp_assign_pgd` / `kdp_usecount_dec_and_test` 绕开保护。
+
+**版本**：`3.2.5-JamXisu`，versionCode `32525`。3.3.1（`32680`）需要把上述 KDP 补丁
+重基到新源码再编译，尚未做。
 
 ## 验证环境
 
@@ -19,32 +129,44 @@
 | 安全补丁 | 2026-08-05 |
 | 平台 | `pineapple`（sm8650） |
 
-> 关键点：S9280ZCS6DZJ3 与 S9210ZCS6DZJ3 **共用同一份内核镜像**
-> （内核串 `6.1.145-android14-11-3254743` 完全一致，changelist 3254743，编译时间同为 2026-11-06）。
+> S9280ZCS6DZJ3 与 S9210ZCS6DZJ3 **共用同一份内核镜像**（内核串
+> `6.1.145-android14-11-3254743` 一致，changelist 3254743，编译时间同为 2026-11-06），
+> 所以上游那份 e3q 的定标能直接搬到 e1q 上。
 
-## DZK2（2026-12 新固件）
-
-`S9210ZCS6DZK2`（内核 `6.1.145-android14-11-3254743-abS9210ZCS6DZK2`，安全补丁 2026-10-05）
-已重新定标，`native/offsets.h` 中四个代码地址已更新，其余常量与结构体布局不变。
-详见 [docs/DZK2_CALIBRATION.md](docs/DZK2_CALIBRATION.md)。
-
-`ksud` 内嵌的 `kernelsu.ko` 无需改动：其 vermagic 里虽然带着 S9260DZF2 的版本串，
-但内核 `same_magic()` 在模块含 `__versions` 段时只比对尾段
-（` SMP preempt mod_unload modversions aarch64`），与 DZK2 一致，可直接 late-load。
-
-## 实测结果
+实测输出：
 
 ```
 uid=0(root) gid=0(root) groups=0(root) context=u:r:ksu:s0
 kernelsu 212992 2 - Live 0x0000000000000000 (O)
 ```
 
-- KernelSU 用户态 `ksud`：**3.2.5-JamXisu**（versionCode `32525`），KMI `android14-6.1`
-- 模块形态：LKM，通过 `ksud late-load` 挂载
 - `ksud soft-reboot` 之后 LSPosed 正常加载
-- 重启后失效（临时 root），需重新执行
+- 重启后失效，需重新执行
 
-## 改动说明
+## 适配新固件（DZK2）
+
+`S9210ZCS6DZK2`（内核 `…-abS9210ZCS6DZK2`，安全补丁 2026-10-05）已重新定标。
+`.data` 里的静态符号和 BTF 结构体布局与 DZJ3 **完全一致**（逐字节比对过），
+只有 `.text` 前段新增约 0xBC 字节，导致 4 个代码地址整体位移：
+
+| 常量 | DZJ3 | DZK2 |
+|---|---|---|
+| `STATIC_TIMER_SITE` / `TIMER_SITE_LOW21` | `0x193464` | `0x193520` |
+| `CRED_SITE_STATIC` | `0xe509c` | `0xe5158` |
+| `TASK_SITE_STATIC` / `TASK_ALLOC_LOW21` | `0xac204` | `0xac27c` |
+| `UMH_EXEC_WORK_STATIC` | `0xd39cc` | `0xd3a88` |
+
+这四个都是 KASLR 侧信道锚点（例如 `do_timer_create+0x9a` 那条 `kmem_cache_alloc`
+的返回地址），用 `静态地址 + slide` 反推基址，再用 LOW21 做校验。
+
+`ksud` 内嵌的 `kernelsu.ko` 不用改：它的 vermagic 虽然写着 `abS9260ZCS6DZF2`
+（S24+ 的串），但内核 `same_magic()` 在模块带 `__versions` 段时只比对第一个空格之后的
+尾段，两边都是 ` SMP preempt mod_unload modversions aarch64`，可以直接 late-load。
+
+完整定标过程见 [docs/DZK2_CALIBRATION.md](docs/DZK2_CALIBRATION.md)，
+DZJ3 的见 [docs/DZJ3_CALIBRATION.md](docs/DZJ3_CALIBRATION.md)。
+
+## 改动说明（相对上游）
 
 ### 1. `native/build.sh`：`-shared` → `-pie -fPIE`（最关键）
 
@@ -72,7 +194,7 @@ ELF 64-bit LSB pie executable, ARM aarch64, interpreter /system/bin/linker64
 // 原：只认 e3q + SM-S9280 + INCREMENTAL 含 DZJ3
 if (Build.DEVICE != "e3q" || !Build.MODEL.contains("S9280") || target == null) …
 
-// 改：按内核构建号 + e1q/e2q/e3q
+// 改：按内核构建号 + e1q/e2q/e3q，且同时接受 DZJ3 / DZK2
 private const val KERNEL_BUILD = "6.1.145-android14-11-3254743"
 private val SUPPORTED_DEVICES = setOf("e3q", "e1q", "e2q")
 ```
@@ -118,7 +240,11 @@ cp native/libtimer_std.so native/libtimer_lspd.so app/src/main/jniLibs/arm64-v8a
 ./gradlew :app:assembleDebug
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`（debug 签名，需自行重签或用 `adb install -r` 覆盖同名包）。
+提醒两点：源码仓库里的 `build.sh` 没有执行位，先 `chmod +x`；
+Gradle 8.13 不认 JDK 25（Android Studio 自带的 JBR），需要 JDK 17/21。
+
+产物：`app/build/outputs/apk/debug/app-debug.apk`（debug 签名，需自行重签或用
+`adb install -r` 覆盖同名包）。
 
 ## 使用
 
@@ -127,11 +253,18 @@ cp native/libtimer_std.so native/libtimer_lspd.so app/src/main/jniLibs/arm64-v8a
 3. 点「开始」，等内核模块出现（通常 10–60 秒）
 4. 若要 LSPosed，点「手动软重启」
 
-## 风险
+## 代价与边界
 
-- 这是 CVE-2026-98260 的利用代码，**只在你自己的设备上使用**；
-- 失败可能触发内核 panic，重启即可恢复，但请自行承担风险；
-- 临时 root，重启即失效；过程中不要强杀 App 进程（源码会主动驻留以保住 zombie 链）。
+这个方案的设计里，"稳"和"能用"是冲突的，理解下面几条再决定要不要跑：
+
+- **触发后无法回收**。那个 stale timerqueue 节点一直在，任何一次正常 reap 都会让
+  `timerqueue_del` 作用到已被复用的内存上，直接 panic。所以代码在成功之后主动 park，
+  失败也不回收。**唯一清场手段是重启。**
+- **一次成功就够，不要连续重试**。失败后接着重试会叠加未知状态的节点。
+- **不要强杀 App 进程**。源码有意驻留以保住 zombie 链和 socket buffer，杀了等于放弃
+  现场，且可能留下脏页面。
+- **失败可能 panic**，重启即可恢复，但请自行承担。
+- 这是**临时 root**：重启失效、无持久化、不能卸载模块。
 
 ## 上游与致谢
 
