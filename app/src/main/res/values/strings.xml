@@ -1,9 +1,9 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="androidx_startup">androidx.startup</string>
-    <string name="app_name">Galaxy S24U DZJ3</string>
-    <string name="app_subtitle">CVE-2026-98260 · 三星核心提权</string>
-    <string name="app_title">Galaxy S24U DZJ3</string>
+    <string name="app_name">S24 临时 Root</string>
+    <string name="app_subtitle">CVE-2026-98260 · DZK2 定标 · 重启即失效</string>
+    <string name="app_title">Galaxy S24 临时 Root</string>
     <string name="auto_desc">等待 Shizuku 开机启动后自动执行 · 失败时自动停用</string>
     <string name="auto_title">开机后自动 Root</string>
     <string name="call_notification_answer_action">Answer</string>
@@ -127,10 +127,12 @@
     <string name="root_not_rooted">未 Root</string>
     <string name="root_rooted">已 Root</string>
     <string name="root_rooted_detail">KernelSU 模组执行中 — 请在管理器中授予 su</string>
+    <string name="root_unsupported">系统版本不支持</string>
     <string name="root_unknown">无法检查</string>
     <string name="root_unknown_detail">没有权限 — Shizuku 连线后会自动检查</string>
     <string name="run_reroot">重新 Root</string>
     <string name="run_root">立即 Root</string>
+    <string name="run_blocked">已阻止</string>
     <string name="run_running">执行中…（最多 7 分钟）</string>
     <string name="selected">Selected</string>
     <string name="shizuku_checking">检查中…</string>

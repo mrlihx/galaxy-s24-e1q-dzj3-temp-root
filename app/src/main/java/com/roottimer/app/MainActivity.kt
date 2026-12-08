@@ -42,27 +42,48 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * S9280ZCS6DZJ3 (e3q), S9210ZCS6DZJ3 and S9210ZCS6DZK2 (e1q) ship the *same*
- * kernel base: 6.1.145-android14-11-3254743.  Gate on the kernel build number
- * instead of MODEL / DEVICE so e1q/e2q are accepted, and derive the firmware
- * suffix (DZJ3 / DZK2) from the kernel release tag.
+ * 这套 payload 的 4 个 KASLR 锚点和全部结构体偏移，是从 DZK2 内核镜像上反汇编
+ * 定标出来的，只对这一份内核成立。所以这里用 *整串* 比对 uname -r：只要内核号、
+ * changelist 或固件后缀有一位不同，就拒绝执行——地址错一位的后果是内核 panic，
+ * 不是"跑不起来"。
  */
 private const val KERNEL_BUILD = "6.1.145-android14-11-3254743"
-private val SUPPORTED_DEVICES = setOf("e3q", "e1q", "e2q")
-private val KNOWN_TARGETS = setOf("DZJ3", "DZK2")
 
-private fun detectFirmwareTarget(): String? {
+private val SUPPORTED_KERNELS: Map<String, Set<String>> = mapOf(
+    "e1q" to setOf("6.1.145-android14-11-3254743-abS9210ZCS6DZK2"),
+)
+
+/** 校验结果。ok=false 时 reason 直接展示给用户。 */
+private data class KernelGate(val ok: Boolean, val target: String?, val reason: String)
+
+private fun checkKernel(): KernelGate {
     val release = System.getProperty("os.version").orEmpty().trim()
-    if (!release.contains(KERNEL_BUILD)) return null
-    val tag = release.takeLast(4)
-    return if (tag in KNOWN_TARGETS) tag else null
+    val device = Build.DEVICE
+    val allowed = SUPPORTED_KERNELS[device]
+        ?: return KernelGate(
+            false, null,
+            "机型不支持：$device（${Build.MODEL}），本包仅适配 e1q / SM-S9210"
+        )
+    if (!release.startsWith(KERNEL_BUILD)) {
+        return KernelGate(
+            false, null,
+            "内核不符：$release\n需要 $KERNEL_BUILD 系列"
+        )
+    }
+    if (release !in allowed) {
+        return KernelGate(
+            false, null,
+            "系统版本不符：$release\n已定标：${allowed.first()}"
+        )
+    }
+    return KernelGate(true, release.takeLast(4), "内核校验通过：$release")
 }
 
 class MainActivity : ComponentActivity() {
 
-    private val deviceTarget: String? = detectFirmwareTarget()
-    private val deviceSupported: Boolean =
-        SUPPORTED_DEVICES.contains(Build.DEVICE) && deviceTarget != null
+    private val gate: KernelGate = checkKernel()
+    private val deviceTarget: String? = gate.target
+    private val deviceSupported: Boolean = gate.ok
 
     private val main = Handler(Looper.getMainLooper())
     private val running = AtomicBoolean(false)
@@ -113,7 +134,7 @@ class MainActivity : ComponentActivity() {
         main.post {
             shizukuLabel = getString(R.string.shizuku_connected)
             shizukuDot = Accent
-            runEnabled = true
+            if (deviceSupported) runEnabled = true
             // 권한이 이미 있으면 상태 조회용으로 서비스를 바인딩해 둔다
             if (checkPermission()) ensureBound() else runCatching {
                 Shizuku.requestPermission(REQ_PERM)
@@ -172,21 +193,20 @@ class MainActivity : ComponentActivity() {
             .getBoolean(Prefs.AUTO_SOFT_REBOOT, true)
 
         if (!deviceSupported) {
-            rootLabel = "不支持的机型/固件"
-            rootDetail = "仅支持 e1q/e2q/e3q 的 DZJ3 / DZK2 固件"
+            rootLabel = getString(R.string.root_unsupported)
+            rootDetail = gate.reason
             rootDot = Danger
             runEnabled = false
-            setStatus(
-                "已阻止执行：model=${Build.MODEL} device=${Build.DEVICE} " +
-                    "incremental=${Build.VERSION.INCREMENTAL}",
-                Danger
-            )
+            runLabel = getString(R.string.run_blocked)
+            setStatus(gate.reason, Danger)
+            appendLog("已阻止执行 —— " + gate.reason)
         } else {
+            rootLabel = getString(R.string.root_checking)
+            appendLog(gate.reason)
             appendLog("目标固件：$deviceTarget（${Build.VERSION.INCREMENTAL}）")
         }
-        rootLabel = getString(R.string.root_checking)
         shizukuLabel = getString(R.string.shizuku_checking)
-        runLabel = getString(R.string.run_root)
+        if (runLabel.isEmpty()) runLabel = getString(R.string.run_root)
 
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
@@ -195,7 +215,7 @@ class MainActivity : ComponentActivity() {
         if (Shizuku.pingBinder()) {
             shizukuLabel = getString(R.string.shizuku_connected)
             shizukuDot = Accent
-            runEnabled = true
+            if (deviceSupported) runEnabled = true
         } else {
             shizukuLabel = getString(R.string.shizuku_waiting)
             shizukuDot = Warn
@@ -363,6 +383,16 @@ class MainActivity : ComponentActivity() {
 
     private fun updateRootBadge() {
         if (running.get()) return
+        // 内核/机型不符合时必须一直停在红字上：既不再轮询 /proc/modules，
+        // 也不要把按钮重新点亮（否则用户点下去就是拿错地址踩内存）。
+        if (!deviceSupported) {
+            rootLabel = getString(R.string.root_unsupported)
+            rootDetail = gate.reason
+            rootDot = Danger
+            runEnabled = false
+            runLabel = getString(R.string.run_blocked)
+            return
+        }
         val rooted = try {
             File("/proc/modules").useLines { lines ->
                 lines.any { it.startsWith("kernelsu ") }
@@ -405,8 +435,9 @@ class MainActivity : ComponentActivity() {
 
     private fun startRun() {
         if (!deviceSupported) {
-            appendLog("不支持的机型/固件，已阻止执行；仅支持 e1q/e2q/e3q 的 DZJ3 / DZK2")
-            setStatus("不支持的机型/固件", Danger)
+            appendLog("已阻止执行 —— " + gate.reason)
+            setStatus(gate.reason, Danger)
+            runEnabled = false
             return
         }
         if (!running.compareAndSet(false, true)) return
@@ -496,14 +527,15 @@ class MainActivity : ComponentActivity() {
     private fun exportLogs() {
         Thread({
             val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val name = "GalaxyS24-DZJ3-DZK2-log-${deviceTarget ?: "unknown"}-$ts.txt"
+            val name = "GalaxyS24-DZK2-log-${deviceTarget ?: "unsupported"}-$ts.txt"
             val sb = StringBuilder()
-            sb.appendLine("Galaxy S24U DZJ3 诊断日志")
+            sb.appendLine("Galaxy S24 临时 Root（CVE-2026-98260）诊断日志")
             sb.appendLine("time=$ts")
             sb.appendLine("app=" + runCatching {
                 packageManager.getPackageInfo(packageName, 0).versionName
             }.getOrDefault("?"))
             sb.appendLine("target=${deviceTarget ?: "UNSUPPORTED"}")
+            sb.appendLine("gate=${if (deviceSupported) "pass" else gate.reason}")
             sb.appendLine("model=${Build.MODEL} device=${Build.DEVICE} brand=${Build.BRAND}")
             sb.appendLine("incremental=${Build.VERSION.INCREMENTAL}")
             sb.appendLine("fingerprint=${Build.FINGERPRINT}")
@@ -520,7 +552,7 @@ class MainActivity : ComponentActivity() {
                     put(MediaStore.Downloads.MIME_TYPE, "text/plain")
                     put(
                         MediaStore.Downloads.RELATIVE_PATH,
-                        Environment.DIRECTORY_DOWNLOADS + "/GalaxyS24-DZJ3"
+                        Environment.DIRECTORY_DOWNLOADS + "/GalaxyS24-DZK2"
                     )
                 }
                 val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
@@ -530,7 +562,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val where = if (saved) {
-                "下载/GalaxyS24-DZJ3/$name"
+                "下载/GalaxyS24-DZK2/$name"
             } else {
                 runCatching {
                     val f = java.io.File(getExternalFilesDir(null), name)

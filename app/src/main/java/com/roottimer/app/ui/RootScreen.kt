@@ -28,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import com.roottimer.app.R
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -88,14 +90,14 @@ fun RootScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "Galaxy S24U DZJ3",
+                    stringResource(R.string.app_title),
                     fontSize = 27.sp,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "CVE-2026-98260 · 临时 Root",
+                    stringResource(R.string.app_subtitle),
                     fontSize = 13.sp,
                     color = TextSecondary,
                 )
@@ -105,7 +107,7 @@ fun RootScreen(
                 color = AccentSoft,
             ) {
                 Text(
-                    "DZJ3",
+                    if (targetLabel == "unsupported" || targetLabel.isBlank()) "不支持" else targetLabel,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
@@ -404,7 +406,7 @@ fun RootScreen(
                 CreditLine("KDP ksud / 流程", "BuSung-dev/Root-My-Galaxy-Payloads — e3q KDP ksud 资产")
                 CreditLine("KernelSU", "tiann/KernelSU（GPL-3.0）")
                 CreditLine("Shizuku", "RikkaApps/Shizuku（Apache-2.0）")
-                CreditLine("DZJ3 适配 / App", "本项目（Galaxy S24U DZJ3）——仅基于上述开源，未获原作者官方背书")
+                CreditLine("DZK2 适配 / App", "本项目（Galaxy S24 e1q / DZK2）——仅基于上述开源，未获原作者官方背书")
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "以上项目版权归各自作者所有；本 App 仅用于自有设备的安全研究，不提供任何担保。",

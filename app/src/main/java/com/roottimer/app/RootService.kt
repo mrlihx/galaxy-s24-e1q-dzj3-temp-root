@@ -31,11 +31,13 @@ class RootService(private val context: Context) : IRootService.Stub() {
         private const val TRACE_BUF = "/sys/kernel/tracing/buffer_size_kb"
         private const val WAIT_SEC = 300L
 
-        // e1q/e2q/e3q DZJ3 and e1q DZK2 share one kernel base; identify by
-        // build id and take the firmware tag (DZJ3 / DZK2) from the release.
+        // 偏移量只在 DZK2 这一份内核上定标过，整串比对 uname -r。
+        // UserService 是真正落盘的执行者，所以校验必须在这里再做一遍——
+        // 就算有人绕过界面（比如开机自启）也拦得住。
         private const val KERNEL_BUILD = "6.1.145-android14-11-3254743"
-        private val SUPPORTED_DEVICES = setOf("e3q", "e1q", "e2q")
-        private val KNOWN_TARGETS = setOf("DZJ3", "DZK2")
+        private val SUPPORTED_KERNELS: Map<String, Set<String>> = mapOf(
+            "e1q" to setOf("6.1.145-android14-11-3254743-abS9210ZCS6DZK2"),
+        )
 
         private const val ASSET_UHEXEC = "uhexec"
         private const val ASSET_ACTION = "umh_action.sh"
@@ -188,11 +190,16 @@ class RootService(private val context: Context) : IRootService.Stub() {
         log(callback, "warn: 自动软重启失败；请在 KernelSU 管理器里手动软重启")
     }
 
-    private fun detectTarget(): String? {
+    /** 校验不通过时返回原因，通过返回 null。 */
+    private fun kernelGate(): String? {
         val release = System.getProperty("os.version").orEmpty().trim()
-        if (!release.contains(KERNEL_BUILD)) return null
-        val tag = release.takeLast(4)
-        return if (tag in KNOWN_TARGETS) tag else null
+        val allowed = SUPPORTED_KERNELS[Build.DEVICE]
+            ?: return "机型不支持：${Build.DEVICE}（${Build.MODEL}），本包仅适配 e1q / SM-S9210"
+        if (!release.startsWith(KERNEL_BUILD))
+            return "内核不符：$release，需要 $KERNEL_BUILD 系列"
+        if (release !in allowed)
+            return "系统版本不符：$release，已定标的是 ${allowed.first()}"
+        return null
     }
 
     private fun runChain(callback: IRootCallback): Int {
@@ -203,13 +210,17 @@ class RootService(private val context: Context) : IRootService.Stub() {
         }
         log(callback, "shell context ok (uid=$uid)")
 
-        val target = detectTarget()
-        if (!SUPPORTED_DEVICES.contains(Build.DEVICE) || target == null) {
-            log(callback, "不支持的机型/固件：model=${Build.MODEL} device=${Build.DEVICE} " +
-                "incremental=${Build.VERSION.INCREMENTAL}")
-            log(callback, "仅支持 e1q/e2q/e3q（内核 ${KERNEL_BUILD}）")
+        // 必须在 stage / 提权之前拦住：payload 里的锚点按 DZK2 算的，
+        // 换一份内核跑下去就是往错的地址写指针，直接 panic。
+        val problem = kernelGate()
+        if (problem != null) {
+            log(callback, "已阻止执行 —— $problem")
+            log(callback, "本包只对 DZK2 内核定标，不做降级执行")
             return 1
         }
+        val release = System.getProperty("os.version").orEmpty().trim()
+        val target = release.takeLast(4)
+        log(callback, "kernel check ok: $release")
         log(callback, "target=$target model=${Build.MODEL} device=${Build.DEVICE}")
         log(callback, "incremental=${Build.VERSION.INCREMENTAL}")
         log(callback, "kernel=${System.getProperty("os.version")}")

@@ -166,6 +166,11 @@ kernelsu 212992 2 - Live 0x0000000000000000 (O)
 完整定标过程见 [docs/DZK2_CALIBRATION.md](docs/DZK2_CALIBRATION.md)，
 DZJ3 的见 [docs/DZJ3_CALIBRATION.md](docs/DZJ3_CALIBRATION.md)。
 
+> **注意：本分支的 App 现在只放行 DZK2。** `offsets.h` 里只有 DZK2 的锚点，
+> 再放行 DZJ3 就意味着拿错地址写指针，所以界面和 UserService 各做了一次
+> `uname -r` 整串比对，DZJ3 会被拦在提权之前并显示"系统版本不支持"。
+> 想在 DZJ3 上跑，把这四个常量换回上表的 DZJ3 值重编即可，不要靠改校验绕过。
+
 ## 改动说明（相对上游）
 
 ### 1. `native/build.sh`：`-shared` → `-pie -fPIE`（最关键）

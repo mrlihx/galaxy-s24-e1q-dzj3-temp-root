@@ -13,8 +13,8 @@ android {
         applicationId = "com.roottimer.app"
         minSdk = 31
         targetSdk = 34
-        versionCode = 17
-        versionName = "3.1-pineapple-e1q"
+        versionCode = 18
+        versionName = "3.2-dzk2-e1q"
     }
 
     buildTypes {
