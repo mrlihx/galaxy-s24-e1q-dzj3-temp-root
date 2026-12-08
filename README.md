@@ -30,11 +30,9 @@ CVE-2026-98260 — a use-after-free in the POSIX CPU timer teardown path of
 | 机型 | Samsung Galaxy S24（SM-S9210，`device=e1q`，`product=e1qzcx`） |
 | 系统 | Android 16 / One UI 8.5，编译编号 `BP4A.251205.006.S9210ZCS6DZK2` |
 | 内核 | `6.1.145-android14-11-3254743-abS9210ZCS6DZK2` |
-| 基带（CP） | `S9210ZCS6DZK1`（OTA 未同步更新，与 root 无关） |
+| 基带（CP） | `S9210ZCS6DZK1` |
 | 安全补丁 | 2026-10-05 |
 | 平台 | `pineapple`（sm8650） |
-
-> 关键点：`S9280ZCS6DZK2` 与 `S9210ZCS6DZK2` 共用同一份内核镜像（内核串 `6.1.145-android14-11-3254743` 完全一致，changelist 3254743），`.data` 里的静态符号和 BTF 结构体布局与 DZJ3 逐字节相同，只有 `.text` 前段多出约 0xBC 字节。因此 `native/offsets.h` 中只改了 4 个代码地址，其余 55 个内核偏移常量一个都不需要改。
 
 ## 实测结果
 
