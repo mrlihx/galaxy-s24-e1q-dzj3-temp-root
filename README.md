@@ -28,8 +28,9 @@
 已重新定标，`native/offsets.h` 中四个代码地址已更新，其余常量与结构体布局不变。
 详见 [docs/DZK2_CALIBRATION.md](docs/DZK2_CALIBRATION.md)。
 
-注意：`ksud` 内嵌的 `kernelsu.ko` 仍是 DZJ3 vermagic，在 DZK2 上需重编后才能 late-load。
-> 因此 `native/offsets.h` 中的 59 个内核偏移常量**一个都不需要改**。
+`ksud` 内嵌的 `kernelsu.ko` 无需改动：其 vermagic 里虽然带着 S9260DZF2 的版本串，
+但内核 `same_magic()` 在模块含 `__versions` 段时只比对尾段
+（` SMP preempt mod_unload modversions aarch64`），与 DZK2 一致，可直接 late-load。
 
 ## 实测结果
 

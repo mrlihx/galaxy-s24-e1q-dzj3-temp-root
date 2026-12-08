@@ -94,8 +94,33 @@ VMLINUX=vmlinux-dzk2.elf KERNEL=kernel python3 tools/dzj3_profile_probe.py
 
 BTF 位于镜像 `0x180b384`，可直接解析结构体，无需内核源码。
 
-## 仍需处理
+## 内嵌 ko 的 vermagic（已核对，无需改）
 
-- `kernelsu.ko`：现有 KDP 产物 vermagic 为 `…-abS9210ZCS6DZJ3`，在 DZK2 上会
-  被 `init_module` 拒绝，需用 `CONFIG_LOCALVERSION="-abS9210ZCS6DZK2"` 重编；
-- `ksud`：内嵌上述 ko，需重新打包后替换 `app/src/main/assets/ksud-s25u-kdp`。
+`ksud-s25u-kdp` 里的 `kernelsu.ko` 是用 **deflate（raw，无 zlib 头）** 压缩后以
+rust-embed 形式存进 `.rodata` 的，所以字符串搜索拿不到明文。解压方法：
+
+```python
+d = open('ksud-s25u-kdp','rb').read()
+o = zlib.decompressobj(-15)      # 从偏移 0x2d9a0 起
+ko = o.decompress(d[0x2d9a0:])   # 369152 B
+```
+
+解出的 ko（369,152 B，KMI `android14-6.1`）vermagic 为：
+
+```
+6.1.145-android14-11-3254743-abS9260ZCS6DZF2 SMP preempt mod_unload modversions aarch64
+```
+
+也就是说它根本不是 DZJ3 的串，而是 S24+（S9260）DZF2 的串——同一个 ko 在
+S9210 DZJ3 上能用，已经证明**内核不比较 vermagic 里的版本号前缀**：
+内核 `same_magic()` 在 `info->index.versions != 0`（模块带 `__versions` 段）时，
+会跳过第一个空格之前的部分，只比对 ` SMP preempt mod_unload modversions aarch64`。
+
+DZK2 内核的 vermagic 尾段与之完全一致，故 **ko 无需重编、ksud 无需重打包**。
+
+其余加载条件已在 DZK2 上核对通过：
+
+- ko 的 206 个未定义符号在 DZK2 的 103,523 个符号里全部命中（缺 0 个）；
+- KDP 运行时查找的 `kdp_assign_pgd`、`kdp_usecount_dec_and_test`、
+  `kallsyms_lookup_name` 均存在；
+- `__versions` 段为空（无 CRC 校验），所以不会因符号版本不一致被拒。
