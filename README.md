@@ -123,24 +123,58 @@ DZK2 的结论是拿 `vmlinux` 反汇编 `begin_new_exec`（`0xffffffc0083ad6f4`
 | 项 | 值 |
 |---|---|
 | 机型 | Samsung Galaxy S24（SM-S9210，`device=e1q`，`product=e1qzcx`） |
-| 系统 | Android 16 / One UI 8.5，编译编号 `BP4A.251205.006.S9210ZCS6DZJ3` |
-| 内核 | `6.1.145-android14-11-3254743-abS9210ZCS6DZJ3` |
-| 基带（CP） | `S9210ZCS6DZJ1`（OTA 未同步更新，与 root 无关） |
-| 安全补丁 | 2026-08-05 |
+| 系统 | Android 16 / One UI 8.5，编译编号 `BP4A.251205.006.S9210ZCS6DZK2` |
+| 内核 | `6.1.145-android14-11-3254743-abS9210ZCS6DZK2` |
+| 基带（CP） | `S9210ZCS6DZK1`（OTA 未同步更新，与 root 无关） |
+| 安全补丁 | 2026-10-05 |
 | 平台 | `pineapple`（sm8650） |
 
-> S9280ZCS6DZJ3 与 S9210ZCS6DZJ3 **共用同一份内核镜像**（内核串
-> `6.1.145-android14-11-3254743` 一致，changelist 3254743，编译时间同为 2026-11-06），
-> 所以上游那份 e3q 的定标能直接搬到 e1q 上。
+> S9280 / S9210 的 DZK2 用的是同一份内核镜像（内核串 `6.1.145-android14-11-3254743`
+> 一致，changelist 3254743），所以 e3q 的定标能按同一套方法搬到 e1q 上。
+> 注意本分支只定标了 e1q 的 DZK2，见下文的内核校验。
 
-实测输出：
+## 实测结果
+
+2026-12-08 在 `S9210ZCS6DZK2` 上一次跑通，以下是当场抓的原始输出：
 
 ```
+$ su -c id
 uid=0(root) gid=0(root) groups=0(root) context=u:r:ksu:s0
-kernelsu 212992 2 - Live 0x0000000000000000 (O)
+
+$ grep kernelsu /proc/modules
+kernelsu 212992 0 - Live 0x0000000000000000 (O)
+
+$ su -c /data/adb/ksud -V
+ksud 3.3.0 (uapi: 2)
 ```
 
-- `ksud soft-reboot` 之后 LSPosed 正常加载
+内核侧（`dmesg`，时间戳即开机秒数）：
+
+```
+[  869.497595] kernelsu: no symbol version for module_layout
+[  869.499882] KernelSU: shell is allowed at init!
+[  869.499884] KernelSU: Samsung KDP credential reference handling enabled
+[  869.499946] KernelSU: Samsung KDP task-scoped credential and native PGD path enabled
+[  869.500664] KernelSU: Samsung DEFEX credential synchronization and KSU-task bypass enabled
+[  869.500676] KernelSU: sys_call_table=0xffffffc0092b0cc0
+[  869.500690] KernelSU: Samsung RKP: direct syscall table patch 42 blocked; using kprobe fallback
+[  869.500691] KernelSU: dispatcher unavailable at slot 42; syscall event hooks disabled
+[  917.494301] KernelSU: Samsung KDP task-scoped credential install pid=26763 uid=0 euid=0
+```
+
+- 点「立即 Root」到 `/proc/modules` 出现 `kernelsu`，**约 30 秒**，首次尝试即成功；
+  期间没有 panic，`/sys/fs/pstore` 为空
+- 内嵌 `ksud` 仍是 **3.2.5-JamXisu**（`32525`，KMI `android14-6.1`）；
+  `/data/adb/ksud` 是管理器装的 **3.3.0**（uapi `2`），两者 uapi 对得上，`su` 正常
+- `su` 走的是 KDP 路径：每授权一次内核就打一行 `task-scoped credential install`，
+  说明 cred 的引用计数确实被 KDP 接管，没有触发 external abort
+- **已知降级**：三星 RKP 挡掉了 `sys_call_table[42]` 的直接改写，模块退到 kprobe
+  fallback，于是 `dispatcher unavailable at slot 42; syscall event hooks disabled`。
+  依赖 syscall 派发的功能（sulog 那类）在本固件上不可用，root 本身不受影响
+- `no symbol version for module_layout` 是 `__versions` 为空的告警，不是错误，
+  与第 4 节的 `same_magic()` 结论一致，模块照常加载
+- 已装模块：`WorkSettingPro`、`kp_enhancer`、`zygisk_lsposed`、`zygisksu`；
+  SELinux 为 `Enforcing`。LSPosed 要 zygote 重启才挂上，本次没做
 - 重启后失效，需重新执行
 
 ## 适配新固件（DZK2）
